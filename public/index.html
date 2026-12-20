@@ -897,8 +897,8 @@
             const email = document.getElementById('f-email').value.trim();
             const errEl = document.getElementById('forgot-err');
             if (!email) { errEl.innerText = "Enter your email."; errEl.style.display = 'block'; return; }
-            // The backend always responds the same way, so we don't reveal
-            // which emails are registered. Move to step 2 either way.
+            // On success move to step 2; an unregistered email returns an
+            // error that the catch below shows, staying on step 1.
             api('/api/forgot-password', 'POST', { email })
                 .then(() => {
                     document.getElementById('forgot-step-1').classList.add('hidden');

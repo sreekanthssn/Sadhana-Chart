@@ -281,13 +281,12 @@ app.get('/api/me', requireAuth, async (req, res) => {
 app.post('/api/forgot-password', async (req, res) => {
   try {
     const { email } = req.body;
-    const { rows } = await pool.query('SELECT * FROM users WHERE email = $1', [email]);
-    // Respond the same way whether or not the email exists, so we don't
-    // reveal which addresses are registered.
-    if (rows.length) {
-      const code = await issueCode(rows[0].id, 'password_reset');
-      await sendCodeEmail(email, 'Your Varenium password reset code', code);
+    const { rows } = await pool.query('SELECT * FROM users WHERE LOWER(email) = LOWER($1)', [email]);
+    if (!rows.length) {
+      return res.status(404).json({ error: 'No account found with that email. Please check and try again, or contact an admin.' });
     }
+    const code = await issueCode(rows[0].id, 'password_reset');
+    await sendCodeEmail(rows[0].email, 'Your Varenium password reset code', code);
     res.json({ ok: true });
   } catch (err) {
     console.error(err);
