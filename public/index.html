@@ -529,14 +529,10 @@
                             <hr style="border:0; border-top:1px solid var(--border); margin: 1.5rem 0;">
 
                             <label>Notifications (Email)</label>
-                            <p style="font-size:0.7rem; color:var(--text-muted); margin-top:2px; margin-bottom:0.5rem;">Not a mobile app yet, so reminders go to your inbox for now.</p>
+                            <p style="font-size:0.7rem; color:var(--text-muted); margin-top:2px; margin-bottom:0.5rem;">Not a mobile app yet, so a reminder goes to your inbox each evening on any day you have not logged your sadhana.</p>
                             <div class="toggle-row">
-                                <span>Morning Reminder Email (6 AM)</span>
-                                <div class="toggle-switch" onclick="this.classList.toggle('active')"></div>
-                            </div>
-                            <div class="toggle-row">
-                                <span>Evening Entry Prompt Email (9 PM)</span>
-                                <div class="toggle-switch active" onclick="this.classList.toggle('active')"></div>
+                                <span>Daily Sadhana Reminder Email</span>
+                                <div class="toggle-switch active" id="reminder-toggle" onclick="toggleReminder(this)"></div>
                             </div>
 
                         </div>
@@ -941,6 +937,8 @@
             document.getElementById('app-interface').classList.remove('hidden');
             document.getElementById('user-avatar-img').src = user.avatar;
             document.getElementById('setting-avatar').src = user.avatar;
+            const remToggle = document.getElementById('reminder-toggle');
+            if (remToggle) remToggle.classList.toggle('active', user.wantsReminder !== false);
             const isAdmin = user.role === 'admin' || user.role === 'root';
             document.getElementById('nav-admin').classList.toggle('hidden', !isAdmin);
             applyTheme(user.themeMode || 'light');
@@ -1406,6 +1404,13 @@
                 CACHE.leaderboard = d || [];
                 updateDashboard();
             }).catch(() => {});
+        }
+
+        function toggleReminder(el) {
+            const on = !el.classList.contains('active');
+            el.classList.toggle('active', on);
+            if (CURRENT_USER) CURRENT_USER.wantsReminder = on;
+            persist(DB.updateProfile({ wantsReminder: on }), 'Could not save reminder setting');
         }
 
         function updateDashboard() {
