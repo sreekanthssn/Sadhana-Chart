@@ -7,6 +7,7 @@ const PgSession = require('connect-pg-simple')(session);
 const { Pool } = require('pg');
 const bcrypt = require('bcryptjs');
 const { Resend } = require('resend');
+const nodemailer = require('nodemailer');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -24,22 +25,34 @@ const pool = new Pool({
 //  EMAIL  (Resend). If no API key is set yet, codes are printed
 //  to the server console instead, so you can still test locally.
 // ============================================================
+// Prefer Gmail (no domain needed); fall back to Resend; else log to console.
+const mailer = (process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD)
+  ? nodemailer.createTransport({
+      service: 'gmail',
+      auth: { user: process.env.GMAIL_USER, pass: process.env.GMAIL_APP_PASSWORD }
+    })
+  : null;
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
-const EMAIL_FROM = process.env.EMAIL_FROM || 'onboarding@resend.dev';
+const EMAIL_FROM = process.env.EMAIL_FROM || process.env.GMAIL_USER || 'onboarding@resend.dev';
 
-async function sendCodeEmail(to, subject, code) {
-  if (!resend) {
-    console.log(`\n[EMAIL DISABLED] would send to ${to} | ${subject} | code: ${code}\n`);
+// Generic sender used for all outgoing mail.
+async function sendEmail(to, subject, html) {
+  if (mailer) {
+    await mailer.sendMail({ from: `"Varenium" <${process.env.GMAIL_USER}>`, to, subject, html });
     return;
   }
+  if (resend) {
+    await resend.emails.send({ from: EMAIL_FROM, to, subject, html });
+    return;
+  }
+  console.log(`\n[EMAIL DISABLED] would send to ${to} | ${subject}\n`);
+}
+
+async function sendCodeEmail(to, subject, code) {
   try {
-    await resend.emails.send({
-      from: EMAIL_FROM,
-      to,
-      subject,
-      html: `<p>Your Varenium verification code is <strong>${code}</strong>.</p>
-             <p>It expires in 15 minutes. If you didn't request this, you can ignore this email.</p>`
-    });
+    await sendEmail(to, subject,
+      `<p>Your Varenium verification code is <strong>${code}</strong>.</p>
+       <p>It expires in 15 minutes. If you didn't request this, you can ignore this email.</p>`);
   } catch (err) {
     console.error('Email send failed:', err.message);
   }
@@ -479,6 +492,52 @@ app.get('/api/admin/reports', requireAdmin, async (req, res) => {
     monthly: { label: monthLabel, rows: monthly },
     yearly:  { label: yearLabel,  rows: yearly }
   });
+});
+
+// ============================================================
+//  DAILY REMINDER  (triggered once a day by Vercel Cron)
+//  Emails devotees who have not logged their sadhana for today.
+//  Protected by CRON_SECRET: Vercel sends it as a Bearer token.
+// ============================================================
+app.get('/api/cron/daily-reminder', async (req, res) => {
+  const secret = process.env.CRON_SECRET;
+  const auth = req.headers.authorization || '';
+  if (!secret || auth !== 'Bearer ' + secret) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  // "Today" in Toronto time, as YYYY-MM-DD (en-CA gives ISO format).
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Toronto' });
+
+  const { rows } = await pool.query(
+    `SELECT u.email,
+            COALESCE(NULLIF(TRIM(COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'')), ''), u.username) AS name
+     FROM users u
+     WHERE u.email IS NOT NULL AND u.email <> ''
+       AND NOT EXISTS (
+         SELECT 1 FROM logs l WHERE l.user_id = u.id AND l.log_date = $1
+       )`,
+    [today]
+  );
+
+  let sent = 0, failed = 0;
+  for (const u of rows) {
+    const html =
+      `<div style="font-family:system-ui,Arial,sans-serif; font-size:15px; color:#1f2937;">
+         <p>Hare Krishna ${u.name},</p>
+         <p>A gentle reminder to fill in your sadhana for today on Varenium.</p>
+         <p style="margin:1.25rem 0;">
+           <a href="https://sadhana-chart-eight.vercel.app"
+              style="background:#C2410C; color:#fff; padding:10px 18px; border-radius:8px; text-decoration:none;">
+             Log today's sadhana
+           </a>
+         </p>
+         <p style="color:#6b7280; font-size:13px;">Your servant, Varenium</p>
+       </div>`;
+    try { await sendEmail(u.email, 'Your daily sadhana \u2014 Varenium', html); sent++; }
+    catch (err) { failed++; console.error('Reminder failed for', u.email, err.message); }
+  }
+  res.json({ ok: true, date: today, pending: rows.length, sent, failed });
 });
 
 // ============================================================
