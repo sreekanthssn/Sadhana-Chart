@@ -521,7 +521,7 @@ app.get('/api/cron/daily-reminder', async (req, res) => {
          <p>Hare Krishna ${u.name},</p>
          <p>A gentle reminder to fill in your sadhana for today on Varenium.</p>
          <p style="margin:1.25rem 0;">
-           <a href="https://sadhana-chart-eight.vercel.app"
+           <a href="https://sadhanachart.vercel.app"
               style="background:#C2410C; color:#fff; padding:10px 18px; border-radius:8px; text-decoration:none;">
              Log today's sadhana
            </a>
