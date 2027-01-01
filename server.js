@@ -96,8 +96,27 @@ function toClientUser(row) {
     role: row.role,
     avatar: row.avatar_url,
     themeMode: row.theme_mode,
-    colorTheme: row.color_theme
+    colorTheme: row.color_theme,
+    wantsReminder: row.wants_reminder !== false // on unless switched off
   };
+}
+
+// Make sure users.wants_reminder exists (on by default). Checked once per
+// server start, so no manual database step is needed.
+let reminderColumnReady = null;
+function ensureReminderColumn() {
+  if (!reminderColumnReady) {
+    reminderColumnReady = (async () => {
+      const { rows } = await pool.query(
+        `SELECT 1 FROM information_schema.columns
+         WHERE table_schema = current_schema() AND table_name = 'users' AND column_name = 'wants_reminder'`
+      );
+      if (!rows.length) {
+        await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS wants_reminder BOOLEAN NOT NULL DEFAULT true');
+      }
+    })().catch(err => { reminderColumnReady = null; throw err; }); // retry next time
+  }
+  return reminderColumnReady;
 }
 
 async function getUserById(id) {
@@ -480,12 +499,15 @@ app.get('/api/cron/daily-reminder', async (req, res) => {
   // "Today" in Toronto time, as YYYY-MM-DD (en-CA gives ISO format).
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Toronto' });
 
+  await ensureReminderColumn();
+
   const { rows } = await pool.query(
     `SELECT u.email,
             COALESCE(NULLIF(TRIM(COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'')), ''), u.username) AS name
      FROM users u
      WHERE u.email IS NOT NULL AND u.email <> ''
        AND u.email NOT ILIKE '%@example.com' -- placeholder for devotees without email
+       AND u.wants_reminder
        AND NOT EXISTS (
          SELECT 1 FROM logs l WHERE l.user_id = u.id AND l.log_date = $1
        )`,
@@ -518,19 +540,27 @@ app.get('/api/cron/daily-reminder', async (req, res) => {
 
 // Non-sensitive updates: name, avatar, theme. Any field left out is unchanged.
 app.patch('/api/me', requireAuth, async (req, res) => {
-  const { firstName, lastName, avatar, themeMode, colorTheme } = req.body;
-  const { rows } = await pool.query(
-    `UPDATE users SET
-       first_name  = COALESCE($2, first_name),
-       last_name   = COALESCE($3, last_name),
-       avatar_url  = COALESCE($4, avatar_url),
-       theme_mode  = COALESCE($5, theme_mode),
-       color_theme = COALESCE($6, color_theme)
-     WHERE id = $1
-     RETURNING *`,
-    [req.session.userId, firstName ?? null, lastName ?? null, avatar ?? null, themeMode ?? null, colorTheme ?? null]
-  );
-  res.json(toClientUser(rows[0]));
+  try {
+    const { firstName, lastName, avatar, themeMode, colorTheme, wantsReminder } = req.body;
+    await ensureReminderColumn();
+    const { rows } = await pool.query(
+      `UPDATE users SET
+         first_name  = COALESCE($2, first_name),
+         last_name   = COALESCE($3, last_name),
+         avatar_url  = COALESCE($4, avatar_url),
+         theme_mode  = COALESCE($5, theme_mode),
+         color_theme = COALESCE($6, color_theme),
+         wants_reminder = COALESCE($7::boolean, wants_reminder)
+       WHERE id = $1
+       RETURNING *`,
+      [req.session.userId, firstName ?? null, lastName ?? null, avatar ?? null, themeMode ?? null, colorTheme ?? null,
+       typeof wantsReminder === 'boolean' ? wantsReminder : null]
+    );
+    res.json(toClientUser(rows[0]));
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Could not save your settings' });
+  }
 });
 
 // Sensitive change (email or username): step 1, request a code sent to the
