@@ -513,6 +513,7 @@ app.get('/api/cron/daily-reminder', async (req, res) => {
             COALESCE(NULLIF(TRIM(COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'')), ''), u.username) AS name
      FROM users u
      WHERE u.email IS NOT NULL AND u.email <> ''
+       AND u.email NOT ILIKE '%@example.com' -- placeholder for devotees without email
        AND NOT EXISTS (
          SELECT 1 FROM logs l WHERE l.user_id = u.id AND l.log_date = $1
        )`,
